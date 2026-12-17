@@ -38,13 +38,11 @@ jobs:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           set -euo pipefail
           test -n "$KEYSTORE_BASE64"
           test -n "$KEYSTORE_PASSWORD"
           test -n "$KEY_ALIAS"
-          test -n "$KEY_PASSWORD"
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/power-league-release.p12"
           keytool -list -keystore "$RUNNER_TEMP/power-league-release.p12" -storetype PKCS12 -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" >/dev/null
           cat > android/ci-signing.init.gradle <<'GRADLE'
@@ -63,15 +61,17 @@ jobs:
               }
           }
           GRADLE
+        continue-on-error: false
+
+      - name: Build signed Release APK and AAB
+        working-directory: android
         env:
           CI_KEYSTORE_FILE: ${{ runner.temp }}/power-league-release.p12
           CI_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           CI_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           CI_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-
-      - name: Build signed Release APK and AAB
-        working-directory: android
         run: |
+          set -euo pipefail
           chmod +x gradlew
           ./gradlew --no-daemon -I ci-signing.init.gradle assembleRelease bundleRelease
 
@@ -80,7 +80,9 @@ jobs:
           set -euo pipefail
           APK="$(find android/app/build/outputs/apk/release -maxdepth 1 -name '*.apk' -print -quit)"
           test -n "$APK"
-          apksigner verify --verbose "$APK"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          test -n "$APKSIGNER"
+          "$APKSIGNER" verify --verbose "$APK"
           echo "Signed Release APK verified."
 
       - name: Upload signed Release files
