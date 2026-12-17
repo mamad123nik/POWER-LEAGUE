@@ -46,22 +46,19 @@ jobs:
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/power-league-release.p12"
           keytool -list -keystore "$RUNNER_TEMP/power-league-release.p12" -storetype PKCS12 -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" >/dev/null
           cat > android/ci-signing.init.gradle <<'GRADLE'
-          gradle.projectsEvaluated {
-              rootProject.allprojects.each { p ->
-                  if (p.plugins.hasPlugin('com.android.application')) {
-                      def androidExt = p.extensions.findByName('android')
-                      def signing = androidExt.signingConfigs.create('ciRelease')
-                      signing.storeFile = new File(System.getenv('CI_KEYSTORE_FILE'))
-                      signing.storePassword = System.getenv('CI_KEYSTORE_PASSWORD')
-                      signing.keyAlias = System.getenv('CI_KEY_ALIAS')
-                      signing.keyPassword = System.getenv('CI_KEY_PASSWORD')
-                      signing.storeType = 'PKCS12'
-                      androidExt.buildTypes.getByName('release').signingConfig = signing
-                  }
+          gradle.beforeProject { p ->
+              p.plugins.withId('com.android.application') {
+                  def androidExt = p.extensions.getByName('android')
+                  def signing = androidExt.signingConfigs.maybeCreate('ciRelease')
+                  signing.storeFile = new File(System.getenv('CI_KEYSTORE_FILE'))
+                  signing.storePassword = System.getenv('CI_KEYSTORE_PASSWORD')
+                  signing.keyAlias = System.getenv('CI_KEY_ALIAS')
+                  signing.keyPassword = System.getenv('CI_KEY_PASSWORD')
+                  signing.storeType = 'PKCS12'
+                  androidExt.buildTypes.getByName('release').signingConfig = signing
               }
           }
           GRADLE
-        continue-on-error: false
 
       - name: Build signed Release APK and AAB
         working-directory: android
