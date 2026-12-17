@@ -1,5 +1,4 @@
-
-name: Build POWER LEAGUE Android
+name: Build POWER LEAGUE Android (Signed Release)
 
 on:
   workflow_dispatch:
@@ -9,7 +8,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Download project
+      - name: Checkout project
         uses: actions/checkout@v4
 
       - name: Extract project ZIP
@@ -34,17 +33,61 @@ jobs:
       - name: Add Android
         run: npx cap add android
 
-      - name: Build APK and AAB
+      - name: Prepare release signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          cd android
-          chmod +x gradlew
-          ./gradlew assembleDebug bundleRelease
+          set -euo pipefail
+          test -n "$KEYSTORE_BASE64"
+          test -n "$KEYSTORE_PASSWORD"
+          test -n "$KEY_ALIAS"
+          test -n "$KEY_PASSWORD"
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/power-league-release.p12"
+          keytool -list -keystore "$RUNNER_TEMP/power-league-release.p12" -storetype PKCS12 -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" >/dev/null
+          cat > android/ci-signing.init.gradle <<'GRADLE'
+          gradle.projectsEvaluated {
+              rootProject.allprojects.each { p ->
+                  if (p.plugins.hasPlugin('com.android.application')) {
+                      def androidExt = p.extensions.findByName('android')
+                      def signing = androidExt.signingConfigs.create('ciRelease')
+                      signing.storeFile = new File(System.getenv('CI_KEYSTORE_FILE'))
+                      signing.storePassword = System.getenv('CI_KEYSTORE_PASSWORD')
+                      signing.keyAlias = System.getenv('CI_KEY_ALIAS')
+                      signing.keyPassword = System.getenv('CI_KEY_PASSWORD')
+                      signing.storeType = 'PKCS12'
+                      androidExt.buildTypes.getByName('release').signingConfig = signing
+                  }
+              }
+          }
+          GRADLE
+        env:
+          CI_KEYSTORE_FILE: ${{ runner.temp }}/power-league-release.p12
+          CI_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          CI_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          CI_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
 
-      - name: Upload APK and AAB
+      - name: Build signed Release APK and AAB
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon -I ci-signing.init.gradle assembleRelease bundleRelease
+
+      - name: Verify signed APK
+        run: |
+          set -euo pipefail
+          APK="$(find android/app/build/outputs/apk/release -maxdepth 1 -name '*.apk' -print -quit)"
+          test -n "$APK"
+          apksigner verify --verbose "$APK"
+          echo "Signed Release APK verified."
+
+      - name: Upload signed Release files
         uses: actions/upload-artifact@v4
         with:
-          name: POWER-LEAGUE-Android
+          name: POWER-LEAGUE-SIGNED-RELEASE
           path: |
-            android/app/build/outputs/apk/debug/*.apk
+            android/app/build/outputs/apk/release/*.apk
             android/app/build/outputs/bundle/release/*.aab
-            
+          if-no-files-found: error
